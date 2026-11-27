@@ -8,18 +8,18 @@ The simulation compares a cafe’s expected daily coffee contribution profit und
 
 - **Hourly demand data:** Maven Roasters coffee-category sales from January–June 2023. The source represents a fictional chain of three New York locations. It is used only to estimate the hour-of-day demand shape: coffee product types are combined, and transaction quantities are summed into servings per hour. The fitted chain mean is divided by three to estimate an average source-outlet volume. The panel covers 181 calendar days and hours 06:00–20:00, with missing date-hour counts filled as zero. The data is not India-specific and is not used for prices or profit.
 - **Baseline demand:** A Statsmodels Poisson GLM with a log link estimates hourly mean servings. The formula is `count ~ C(hour) + C(weekday)`. Predictions are averaged across weekdays, weighted by their frequency, to produce each hour’s reference demand, `lambda0_h`.
-- **Price response and currency:** For hour `h`, expected demand at price `P_h` is `lambda_h = lambda0_h * (P_h / P0)^beta`. All prices and contribution-profit calculations are in INR. `P0` is automatically refreshed from the mean paid price in the form survey (currently about ₹91.81); the assumed variable cost is ₹50 per serving, and `beta` is negative. The hourly price elasticity is constant across hours in any one scenario.
+- **Price response and currency:** For hour `h`, expected demand at price `P_h` is `lambda_h = lambda0_h * (P_h / P0)^beta`. All prices and contribution-profit calculations are in INR. `P0` is automatically refreshed from the mean paid price in the form survey; the assumed variable cost is ₹50 per serving, and `beta` is negative. The hourly price elasticity is constant across hours in any one scenario.
 - **Count variation:** Observed counts are overdispersed (pooled variance-to-mean ratio ≈ 10.81), so the simulation uses a Negative Binomial NB2 model with estimated dispersion `alpha ≈ 0.3485`. It is sampled as a Gamma–Poisson mixture, preserving the requested mean and giving variance `lambda + alpha * lambda^2`.
 
 ## Where does the elasticity come from?
 
-The sales data has no price variation suitable for estimating elasticity. The current base case instead uses a **survey-implied stated-willingness-to-pay retention elasticity** from 36 respondents who reported paying for coffee; the “I make it myself” response is excluded. Price and premium ranges use their midpoints, “not willing to pay extra” is zero, and “any amount” is treated as right-censored.
+The sales data has no price variation suitable for estimating elasticity. The current base case instead uses a **survey-implied stated-willingness-to-pay retention elasticity** from respondents who reported paying for coffee; “I make it myself” responses are excluded. Price and premium ranges use their midpoints, “not willing to pay extra” is zero, and “any amount” is treated as right-censored.
 
 For each respondent, the stated extra amount is divided by their usual price to get a proportional price-increase threshold. The share of respondents willing to pay at least each observed threshold forms a retention curve. A constant-elasticity slope is fitted through the origin:
 
 `ln(retention share) = -epsilon * ln(1 + proportional price increase)`
 
-This gives `epsilon ≈ 7.276`, configured as `beta ≈ -7.276`. This is a **modeling proxy**, not elasticity measured from actual purchases or an arithmetic average of individual elasticities. It assumes willingness to pay indicates continued purchase.
+The latest survey refresh gives `epsilon ≈ 7.170`, configured as `beta ≈ -7.170` (40 total responses, 39 paid-price respondents, one self-made response excluded). This is a **modeling proxy**, not elasticity measured from actual purchases or an arithmetic average of individual elasticities. It assumes willingness to pay indicates continued purchase. The value refreshes automatically when the form responses change.
 
 ## Pricing scenarios and simulation flow
 
@@ -34,14 +34,20 @@ This gives `epsilon ≈ 7.276`, configured as `beta ≈ -7.276`. This is a **mod
 
 ## Important interpretation and caveats
 
-- **Demand-profile transfer:** all simulated price and contribution-profit calculations are in INR, using the survey mean paid price (currently about **₹91.81**) as `P0` and a ₹50 per-serving variable cost. The sales data only provides the demand shape and is scaled to one average source outlet. It remains a fictional NYC coffee sales profile, not India-specific operating data; the model's India demand level is therefore an explicit proxy.
-- The survey is small and self-selected. Its willingness-to-pay answers do not measure purchase quantities at controlled prices. Treat `beta = -7.276` as a scenario estimate, not a precise population parameter.
+- **Demand-profile transfer:** all simulated price and contribution-profit calculations are in INR, using the survey mean paid price (₹95.05 on the latest refresh) as `P0` and a ₹50 per-serving variable cost. The sales data only provides the demand shape and is scaled to one average source outlet. It remains a fictional NYC coffee sales profile, not India-specific operating data; the model's India demand level is therefore an explicit proxy.
+- The survey is small and self-selected. Its willingness-to-pay answers do not measure purchase quantities at controlled prices. Treat the latest `beta = -7.170` as a scenario estimate, not a precise population parameter.
 - Dividing the source mean by three assumes equal average outlet volumes. The resulting servings/hour is only a scale proxy for one Indian cafe; the form does not provide daily purchase volumes.
 - Observed sales can understate unconstrained demand if a shop was capacity-limited. Hour and weekday patterns are historical averages; seasonality, location-level differences, and uncertainty in fitted demand are not fully modeled.
 - One shared beta is applied to every hour. The simulation’s confidence intervals describe Monte Carlo variation **conditional on the fitted means and chosen beta**; they do not capture uncertainty in the survey elasticity or GLM estimates.
 - The default delta sweep tests 0%–30%; a best value at 30% is a range boundary, not a proven optimum. Large elasticity values can make the power-law model imply explosive volume increases after discounts.
 - The comparison is not price-matched by default: the demand-weighted average dynamic price can differ from the flat price.
 - Profit is contribution profit only. Fixed costs, labor, rent, tax, waste, and any costs beyond ₹50 per serving are excluded, so results should not be interpreted as cafe net profit.
+
+## Latest run snapshot
+
+The pipeline was rerun on **27 November 2026** using 40 survey responses (39 paid-price respondents; one self-made response excluded). The refreshed reference price was **₹95.05**; the survey-implied elasticity was **7.170** (respondent-bootstrap 95% interval 4.646–11.395), so the simulation base beta was **−7.170**.
+
+Across 1,000 simulated days at that base beta, flat pricing averaged **164.2 servings/day** and **₹7,398.19/day contribution profit**. Dynamic pricing averaged **164.4 servings/day** and **₹6,833.78/day contribution profit**. Dynamic minus flat contribution profit was **−₹564.41/day** (95% simulation CI **−₹603.63 to −₹525.19**); dynamic pricing won in **17.6%** of simulated days. The profit-difference sweep had two interpolated break-even crossings, at beta approximately **−8.970** and **−1.788**. These estimates are conditional on the assumptions above; see `outputs/summary.md` and `outputs/sweep_results.csv` for details.
 
 ## Outputs and reproducibility
 

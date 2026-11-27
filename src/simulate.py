@@ -9,6 +9,7 @@ import pandas as pd
 from scipy.stats import nbinom, poisson
 
 from src.config import Config
+from src.survey import RetentionModel
 
 
 @dataclass
@@ -44,11 +45,22 @@ def make_prices(
     return np.full(len(hours), config.p0, dtype=float), dynamic
 
 
-def demand_means(lambda0: np.ndarray, prices: np.ndarray, p0: float, beta: float) -> np.ndarray:
-    """Apply the specified log-linear price elasticity model."""
+def demand_means(
+    lambda0: np.ndarray,
+    prices: np.ndarray,
+    p0: float,
+    beta: float,
+    retention_model: RetentionModel | None = None,
+) -> np.ndarray:
+    """Apply WTP retention to surcharges and power-law response to discounts."""
     if beta > 0:
         raise ValueError("beta must be <= 0.")
-    return lambda0 * np.power(prices / p0, beta)
+    price_ratios = prices / p0
+    response = np.power(price_ratios, beta)
+    if retention_model is not None:
+        surcharge = price_ratios > 1
+        response[surcharge] = retention_model.retention_probability(price_ratios[surcharge] - 1)
+    return lambda0 * response
 
 
 def create_latent_draws(n_runs: int, n_hours: int, rng: np.random.Generator, alpha_disp: float = 0.0) -> LatentDraws:
@@ -84,12 +96,13 @@ def simulate_pair(
     alpha_disp: float = 0.0,
     latent: LatentDraws | None = None,
     price_matched_flat_price: float | None = None,
+    retention_model: RetentionModel | None = None,
 ) -> tuple[dict[str, np.ndarray], LatentDraws]:
     """Simulate paired daily contribution profit under flat and dynamic prices."""
     if latent is None:
         latent = create_latent_draws(n_runs, len(lambda0), rng, alpha_disp if distribution == "negbin" else 0.0)
-    flat_means = demand_means(lambda0, flat_prices, p0, beta)
-    dynamic_means = demand_means(lambda0, dynamic_prices, p0, beta)
+    flat_means = demand_means(lambda0, flat_prices, p0, beta, retention_model)
+    dynamic_means = demand_means(lambda0, dynamic_prices, p0, beta, retention_model)
     flat_counts = sample_counts(flat_means, latent, distribution, alpha_disp)
     dynamic_counts = sample_counts(dynamic_means, latent, distribution, alpha_disp)
     results = {
@@ -100,7 +113,12 @@ def simulate_pair(
     }
     if price_matched_flat_price is not None:
         matched_prices = np.full(len(lambda0), price_matched_flat_price, dtype=float)
-        matched_counts = sample_counts(demand_means(lambda0, matched_prices, p0, beta), latent, distribution, alpha_disp)
+        matched_counts = sample_counts(
+            demand_means(lambda0, matched_prices, p0, beta, retention_model),
+            latent,
+            distribution,
+            alpha_disp,
+        )
         results["price_matched_flat_servings"] = matched_counts.sum(axis=1)
         results["price_matched_flat_profit"] = matched_counts @ (matched_prices - cost_per_serving)
     return results, latent
@@ -161,9 +179,12 @@ def expected_profit(
     p0: float,
     beta: float,
     cost_per_serving: float,
+    retention_model: RetentionModel | None = None,
 ) -> float:
     """Calculate expected daily contribution profit after per-serving variable cost."""
-    return float(np.sum(demand_means(lambda0, prices, p0, beta) * (prices - cost_per_serving)))
+    return float(
+        np.sum(demand_means(lambda0, prices, p0, beta, retention_model) * (prices - cost_per_serving))
+    )
 
 
 def expected_profit_decomposition(
@@ -174,10 +195,11 @@ def expected_profit_decomposition(
     beta: float,
     cost_per_serving: float,
     hours: list[int],
+    retention_model: RetentionModel | None = None,
 ) -> pd.DataFrame:
     """Attribute profit change into volume and unit-contribution-margin effects."""
-    flat_quantity = demand_means(lambda0, flat_prices, p0, beta)
-    dynamic_quantity = demand_means(lambda0, dynamic_prices, p0, beta)
+    flat_quantity = demand_means(lambda0, flat_prices, p0, beta, retention_model)
+    dynamic_quantity = demand_means(lambda0, dynamic_prices, p0, beta, retention_model)
     flat_margin = flat_prices - cost_per_serving
     dynamic_margin = dynamic_prices - cost_per_serving
     flat_profit = flat_quantity * flat_margin

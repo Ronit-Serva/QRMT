@@ -1,35 +1,36 @@
 variable,category,count,share
-coffee_time_period,Morning (before noon),17,0.4594594594594595
-coffee_time_period,Afternoon (noon–5pm),9,0.24324324324324326
-coffee_time_period,Evening (5pm onward),11,0.2972972972972973
-usual_coffee_hour,10.0,7,0.1891891891891892
-usual_coffee_hour,12.5,1,0.02702702702702703
-usual_coffee_hour,9.0,2,0.05405405405405406
-usual_coffee_hour,11.0,3,0.08108108108108109
-usual_coffee_hour,12.0,1,0.02702702702702703
-usual_coffee_hour,17.0,5,0.13513513513513514
-usual_coffee_hour,16.5,1,0.02702702702702703
-usual_coffee_hour,8.5,1,0.02702702702702703
-usual_coffee_hour,13.0,1,0.02702702702702703
-usual_coffee_hour,9.5,2,0.05405405405405406
-usual_coffee_hour,18.0,2,0.05405405405405406
-usual_coffee_hour,15.0,3,0.08108108108108109
-usual_coffee_hour,10.5,2,0.05405405405405406
-usual_coffee_hour,17.5,2,0.05405405405405406
-usual_coffee_hour,20.5,1,0.02702702702702703
-usual_coffee_hour,23.5,1,0.02702702702702703
-usual_coffee_hour,14.5,1,0.02702702702702703
-usual_coffee_hour,16.0,1,0.02702702702702703
-base_price_band,Rs 50–99,22,0.5945945945945946
-base_price_band,Rs 100–149,2,0.05405405405405406
-base_price_band,Under Rs 50,9,0.24324324324324326
-base_price_band,Self-made (Rs 0),1,0.02702702702702703
-base_price_band,Rs 150+,3,0.08108108108108109
-willingness_to_pay,Rs 0–10,10,0.2702702702702703
-willingness_to_pay,Any amount,5,0.13513513513513514
-willingness_to_pay,Rs 10–20,6,0.16216216216216217
-willingness_to_pay,No extra,16,0.43243243243243246
-off_hour_discount,Over Rs 10,9,0.24324324324324326
-off_hour_discount,Rs 5–10,7,0.1891891891891892
-off_hour_discount,Same price,18,0.4864864864864865
-off_hour_discount,Rs 1–5,3,0.08108108108108109
+coffee_time_period,Morning (before noon),18,0.45
+coffee_time_period,Afternoon (noon–5pm),10,0.25
+coffee_time_period,Evening (5pm onward),12,0.3
+usual_coffee_hour,10.0,7,0.175
+usual_coffee_hour,12.5,2,0.05
+usual_coffee_hour,9.0,2,0.05
+usual_coffee_hour,11.0,3,0.075
+usual_coffee_hour,12.0,1,0.025
+usual_coffee_hour,17.0,5,0.125
+usual_coffee_hour,16.5,1,0.025
+usual_coffee_hour,8.5,2,0.05
+usual_coffee_hour,13.0,1,0.025
+usual_coffee_hour,9.5,2,0.05
+usual_coffee_hour,18.0,2,0.05
+usual_coffee_hour,15.0,3,0.075
+usual_coffee_hour,10.5,2,0.05
+usual_coffee_hour,17.5,2,0.05
+usual_coffee_hour,20.5,1,0.025
+usual_coffee_hour,23.5,1,0.025
+usual_coffee_hour,14.5,1,0.025
+usual_coffee_hour,16.0,1,0.025
+usual_coffee_hour,18.5,1,0.025
+base_price_band,Rs 50–99,23,0.575
+base_price_band,Rs 100–149,2,0.05
+base_price_band,Under Rs 50,10,0.25
+base_price_band,Self-made (Rs 0),1,0.025
+base_price_band,Rs 150+,4,0.1
+willingness_to_pay,Rs 0–10,10,0.25
+willingness_to_pay,Any amount,6,0.15
+willingness_to_pay,Rs 10–20,6,0.15
+willingness_to_pay,No extra,18,0.45
+off_hour_discount,Over Rs 10,10,0.25
+off_hour_discount,Rs 5–10,8,0.2
+off_hour_discount,Same price,19,0.475
+off_hour_discount,Rs 1–5,3,0.075

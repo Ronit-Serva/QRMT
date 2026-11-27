@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import minimize
 
 PRICE_COLUMN = "How much do you usually pay for your coffee? (In Rs)"
 PREMIUM_COLUMN = "At this time of the day, how much more would you be willing to pay for your coffee?"
@@ -16,7 +17,7 @@ PREMIUM_COLUMN = "At this time of the day, how much more would you be willing to
 
 @dataclass(frozen=True)
 class SurveyElasticity:
-    """Aggregate survey price and constant-elasticity retention estimates."""
+    """Survey retention fit and discount-response power-law proxy."""
 
     total_responses: int
     eligible_responses: int
@@ -26,9 +27,71 @@ class SurveyElasticity:
     mean_base_price: float
     mean_finite_premium: float
     mean_finite_premium_share: float
-    elasticity: float
+    discount_elasticity_proxy: float
     beta: float
+    zero_premium_share: float
+    weibull_shape: float
+    weibull_scale: float
+    censor_limit: float
     retention_curve: pd.DataFrame
+
+
+@dataclass(frozen=True)
+class RetentionModel:
+    """Hurdle-Weibull survival model for stated willingness-to-pay thresholds."""
+
+    zero_premium_share: float
+    weibull_shape: float
+    weibull_scale: float
+    censor_limit: float
+
+    def retention_probability(self, price_increase_share: np.ndarray | float) -> np.ndarray:
+        """Return stated retention at a proportional price increase."""
+        increase = np.asarray(price_increase_share, dtype=float)
+        if np.any(increase < 0):
+            raise ValueError("price_increase_share must be non-negative.")
+        positive_survival = np.exp(-np.power(increase / self.weibull_scale, self.weibull_shape))
+        retained = (1 - self.zero_premium_share) * positive_survival
+        return np.where(increase == 0, 1.0, retained)
+
+
+def _fit_hurdle_weibull(premium_shares: np.ndarray) -> tuple[float, float, float, float]:
+    """Fit a zero-premium hurdle and Weibull tail with right-censored answers."""
+    censored = np.isinf(premium_shares)
+    finite = premium_shares[~censored]
+    zero_premium_share = float(np.count_nonzero(finite == 0) / len(premium_shares))
+    positive_finite = finite[finite > 0]
+    if not len(positive_finite):
+        raise ValueError("A Weibull retention tail requires at least one positive finite premium threshold.")
+    censor_limit = float(np.max(positive_finite))
+    observed_times = np.concatenate((positive_finite, np.full(int(censored.sum()), censor_limit)))
+    events = np.concatenate(
+        (np.ones(len(positive_finite), dtype=bool), np.zeros(int(censored.sum()), dtype=bool))
+    )
+
+    def negative_log_likelihood(log_parameters: np.ndarray) -> float:
+        shape, scale = np.exp(log_parameters)
+        scaled = observed_times / scale
+        log_density = (
+            np.log(shape)
+            - np.log(scale)
+            + (shape - 1) * (np.log(observed_times) - np.log(scale))
+            - np.power(scaled, shape)
+        )
+        log_survival = -np.power(scaled, shape)
+        return float(-np.sum(np.where(events, log_density, log_survival)))
+
+    initial = np.log([1.0, float(np.median(observed_times))])
+    fit = minimize(
+        negative_log_likelihood,
+        initial,
+        method="L-BFGS-B",
+        bounds=[(np.log(0.1), np.log(10.0)), (np.log(1e-4), np.log(100.0))],
+    )
+    if not fit.success or not np.isfinite(fit.fun):
+        raise RuntimeError(f"Weibull retention fit failed: {fit.message}")
+    shape, scale = np.exp(fit.x)
+    return zero_premium_share, float(shape), float(scale), censor_limit
 
 
 def _numeric_values(answer: str) -> list[float]:
@@ -60,10 +123,11 @@ def _premium(answer: str) -> float:
 
 
 def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
-    """Fit ln(retention share) = -epsilon * ln(1 + premium/base price).
+    """Fit a hurdle-Weibull retention curve and a power-law discount proxy.
 
     Ranged answers use their midpoint. "Any amount" is right-censored and remains
-    in the retention share at all finite observed price increases.
+    in the retention share at all finite observed price increases; for Weibull
+    fitting it is censored at the largest finite observed threshold.
     """
     missing = {PRICE_COLUMN, PREMIUM_COLUMN} - set(responses.columns)
     if missing:
@@ -91,6 +155,12 @@ def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
     if not len(positive_thresholds):
         raise ValueError("A retention curve cannot be estimated without positive premium thresholds.")
 
+    zero_premium_share, weibull_shape, weibull_scale, censor_limit = _fit_hurdle_weibull(
+        premium_shares
+    )
+    retention_model = RetentionModel(
+        zero_premium_share, weibull_shape, weibull_scale, censor_limit
+    )
     curve_rows = []
     for threshold in positive_thresholds:
         retained = int(np.count_nonzero(premium_shares >= threshold))
@@ -103,14 +173,17 @@ def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
                 "retention_share": share,
                 "log_price_ratio": math.log1p(float(threshold)),
                 "log_retention_share": math.log(share),
+                "fitted_retention_share": float(
+                    retention_model.retention_probability(float(threshold)).item()
+                ),
             }
         )
     curve = pd.DataFrame(curve_rows)
     x = curve["log_price_ratio"].to_numpy()
     y = curve["log_retention_share"].to_numpy()
-    elasticity = float(-np.dot(x, y) / np.dot(x, x))
-    if not math.isfinite(elasticity) or elasticity <= 0:
-        raise ValueError("The estimated survey elasticity was not finite and positive.")
+    discount_elasticity_proxy = float(-np.dot(x, y) / np.dot(x, x))
+    if not math.isfinite(discount_elasticity_proxy) or discount_elasticity_proxy <= 0:
+        raise ValueError("The discount-response power-law proxy was not finite and positive.")
 
     finite_premium_shares = finite_premiums / np.asarray(prices, dtype=float)[np.isfinite(premium_shares)]
     return SurveyElasticity(
@@ -122,8 +195,12 @@ def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
         mean_base_price=float(np.mean(prices)),
         mean_finite_premium=float(np.mean(finite_premiums)),
         mean_finite_premium_share=float(np.mean(finite_premium_shares)),
-        elasticity=elasticity,
-        beta=-elasticity,
+        discount_elasticity_proxy=discount_elasticity_proxy,
+        beta=-discount_elasticity_proxy,
+        zero_premium_share=zero_premium_share,
+        weibull_shape=weibull_shape,
+        weibull_scale=weibull_scale,
+        censor_limit=censor_limit,
         retention_curve=curve,
     )
 

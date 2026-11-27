@@ -5,7 +5,7 @@ from src.config import Config, load_config
 from src.data import load_hourly_counts
 from src.fit import fit_demand, scale_demand_to_target
 from scripts.prepare_coffee_dataset import aggregate_coffee_transactions
-from src.survey import PREMIUM_COLUMN, PRICE_COLUMN, estimate_survey_elasticity
+from src.survey import PREMIUM_COLUMN, PRICE_COLUMN, RetentionModel, estimate_survey_elasticity
 from src.survey_analysis import analyze_survey, prepare_responses
 from src.simulate import (
     break_even_beta,
@@ -32,6 +32,20 @@ def test_analytic_profit_and_beta_zero():
     estimate = simulated["dynamic_profit"].mean()
     standard_error = simulated["dynamic_profit"].std(ddof=1) / np.sqrt(len(simulated["dynamic_profit"]))
     assert abs(estimate - expected_profit(lam, prices, 100.0, 0, cost)) <= 4 * standard_error
+
+
+def test_hurdle_weibull_retention_models_surcharge_and_discount_separately():
+    model = RetentionModel(
+        zero_premium_share=0.4,
+        weibull_shape=1.2,
+        weibull_scale=0.25,
+        censor_limit=0.5,
+    )
+    prices = np.array([100.0, 103.0, 85.0])
+    means = demand_means(np.ones(3), prices, 100.0, -2.0, model)
+    assert means[0] == 1.0
+    assert np.isclose(means[1], model.retention_probability(0.03))
+    assert np.isclose(means[2], 0.85 ** -2.0)
 
 
 def test_profit_decomposition_sums_to_dynamic_minus_flat():
@@ -193,8 +207,23 @@ def test_survey_elasticity_excludes_self_made_and_uses_all_thresholds():
     assert estimate.self_made_excluded == 1
     assert estimate.censored_any_amount == 1
     assert estimate.mean_base_price == 100
-    assert estimate.beta == -estimate.elasticity
-    assert estimate.elasticity > 0
+    assert estimate.beta == -estimate.discount_elasticity_proxy
+    assert estimate.discount_elasticity_proxy > 0
+    assert estimate.zero_premium_share == 1 / 3
+    first_curve_row = estimate.retention_curve.iloc[0]
+    assert np.isclose(first_curve_row["retention_share"], 2 / 3)
+    assert np.isclose(
+        first_curve_row["fitted_retention_share"],
+        estimate.zero_premium_share
+        + (1 - estimate.zero_premium_share)
+        * np.exp(
+            -np.power(
+                first_curve_row["price_increase_share"] / estimate.weibull_scale,
+                estimate.weibull_shape,
+            )
+        )
+        - estimate.zero_premium_share,
+    )
 
 
 def test_survey_preparation_is_privacy_safe_and_segments_time():

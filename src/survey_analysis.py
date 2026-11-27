@@ -112,7 +112,7 @@ def _bootstrap(
     samples: int,
     seed: int,
 ) -> pd.DataFrame:
-    """Resample respondents and recompute elasticity and base price."""
+    """Resample respondents and recompute retention-model parameters and price."""
     rng = np.random.default_rng(seed)
     rows = []
     for iteration in range(samples):
@@ -125,10 +125,17 @@ def _bootstrap(
         rows.append(
             {
                 "iteration": iteration,
-                "elasticity": estimate.elasticity,
+                "discount_elasticity_proxy": estimate.discount_elasticity_proxy,
                 "beta": estimate.beta,
                 "mean_base_price": estimate.mean_base_price,
                 "mean_finite_premium": estimate.mean_finite_premium,
+                "zero_premium_share": estimate.zero_premium_share,
+                "weibull_shape": estimate.weibull_shape,
+                "weibull_scale": estimate.weibull_scale,
+                "retention_at_3_percent": float(
+                    (1 - estimate.zero_premium_share)
+                    * np.exp(-np.power(0.03 / estimate.weibull_scale, estimate.weibull_shape))
+                ),
             }
         )
     if len(rows) < max(100, samples // 2):
@@ -227,11 +234,18 @@ def _make_plots(
 
     curve = elasticity.retention_curve
     fig, ax = plt.subplots()
-    x = curve["log_price_ratio"]
-    y = curve["log_retention_share"]
-    ax.scatter(np.expm1(x) * 100, np.exp(y) * 100, label="Observed stated-retention curve")
-    fitted_x = np.linspace(float(x.min()), float(x.max()), 100)
-    ax.plot(np.expm1(fitted_x) * 100, np.exp(-elasticity.elasticity * fitted_x) * 100, color="tab:red", label=f"Constant-elasticity fit (ε={elasticity.elasticity:.2f})")
+    ax.scatter(
+        curve["price_increase_share"] * 100,
+        curve["retention_share"] * 100,
+        label="Observed stated-retention curve",
+    )
+    fitted_x = np.concatenate(
+        ([0.0], np.geomspace(1e-5, max(elasticity.censor_limit, 1e-5), 200))
+    )
+    fitted_y = (1 - elasticity.zero_premium_share) * np.exp(
+        -np.power(fitted_x / elasticity.weibull_scale, elasticity.weibull_shape)
+    )
+    ax.plot(fitted_x * 100, fitted_y * 100, color="tab:red", label="Hurdle-Weibull survival fit")
     ax.set(xlabel="Price increase threshold (% of usual price)", ylabel="Retained respondents (%)", title="Survey-implied retention curve")
     ax.legend()
     fig.tight_layout()
@@ -239,9 +253,24 @@ def _make_plots(
     plt.close(fig)
 
     fig, ax = plt.subplots()
-    ax.hist(bootstrap["elasticity"], bins=30, color="tab:orange", alpha=0.85, edgecolor="white")
-    ax.axvline(elasticity.elasticity, color="black", linestyle="--", label=f"Point estimate {elasticity.elasticity:.2f}")
-    ax.set(xlabel="Survey-implied elasticity", ylabel="Bootstrap samples", title="Respondent-bootstrap elasticity uncertainty")
+    ax.hist(
+        bootstrap["discount_elasticity_proxy"],
+        bins=30,
+        color="tab:orange",
+        alpha=0.85,
+        edgecolor="white",
+    )
+    ax.axvline(
+        elasticity.discount_elasticity_proxy,
+        color="black",
+        linestyle="--",
+        label=f"Point estimate {elasticity.discount_elasticity_proxy:.2f}",
+    )
+    ax.set(
+        xlabel="Discount-response power-law proxy",
+        ylabel="Bootstrap samples",
+        title="Respondent-bootstrap discount-response proxy",
+    )
     ax.legend()
     fig.tight_layout()
     fig.savefig(output_dir / "elasticity_bootstrap.png", dpi=200)
@@ -288,8 +317,10 @@ def analyze_survey(
         mean_off_hour_discount=("discount_rupees", "mean"),
     )
     bootstrap = _bootstrap(responses[REQUIRED_COLUMNS], bootstrap_samples, seed)
-    elasticity_ci = bootstrap["elasticity"].quantile([0.025, 0.975]).to_numpy()
+    elasticity_ci = bootstrap["discount_elasticity_proxy"].quantile([0.025, 0.975]).to_numpy()
     base_price_ci = bootstrap["mean_base_price"].quantile([0.025, 0.975]).to_numpy()
+    retention_3pct_ci = bootstrap["retention_at_3_percent"].quantile([0.025, 0.975]).to_numpy()
+    zero_premium_ci = bootstrap["zero_premium_share"].quantile([0.025, 0.975]).to_numpy()
 
     finite_pair = paid.loc[np.isfinite(paid["premium_rupees"])]
     correlation = spearmanr(finite_pair["base_price"], finite_pair["premium_rupees"])
@@ -337,8 +368,10 @@ def analyze_survey(
 - Mean usual paid price: **Rs {mean_base:.2f}** (median Rs {paid['base_price'].median():.2f}; respondent-bootstrap 95% CI for mean Rs {base_price_ci[0]:.2f}–{base_price_ci[1]:.2f}).
 - Mean finite stated extra willingness: **Rs {finite_premium['premium_rupees'].mean():.2f}** among {len(finite_premium)} numeric answers; mean discount requested off usual hours: **Rs {mean_discount:.2f}**.
 - Most commonly selected time period: **{top_time}** ({frame['time_period'].value_counts(normalize=True).loc[top_time]:.1%}).
-- Survey-implied retention elasticity: **{elasticity.elasticity:.3f}** (respondent-bootstrap 95% interval {elasticity_ci[0]:.3f}–{elasticity_ci[1]:.3f}); configured simulation beta is **{elasticity.beta:.3f}**.
-- Right-censored “any amount” answers: **{elasticity.censored_any_amount}**; they count as retained at all finite observed thresholds.
+- Zero-premium hurdle: **{elasticity.zero_premium_share:.1%}** (respondent-bootstrap 95% interval {zero_premium_ci[0]:.1%}–{zero_premium_ci[1]:.1%}).
+- At the first observed 3% threshold, retention is **{elasticity.retention_curve.iloc[0]['retention_share']:.1%} observed** and **{elasticity.retention_curve.iloc[0]['fitted_retention_share']:.1%} fitted**; bootstrap 95% interval for fitted retention at 3% is {retention_3pct_ci[0]:.1%}–{retention_3pct_ci[1]:.1%}.
+- Discount-side power-law proxy: **{elasticity.discount_elasticity_proxy:.3f}** (respondent-bootstrap 95% interval {elasticity_ci[0]:.3f}–{elasticity_ci[1]:.3f}); this proxy is used only for modeled demand response to price discounts, not for the fitted surcharge-retention curve.
+- Right-censored “any amount” answers: **{elasticity.censored_any_amount}**; they are censored at the maximum finite observed threshold in the Weibull fit.
 
 ## Tables and charts
 
@@ -348,24 +381,23 @@ Numeric summaries, categorical distributions, time-period/hour summaries, time-p
 
 The responses describe stated prices, usual coffee times, price premiums respondents say they would tolerate, and discounts they report needing at unusual times. They can suggest which customer segments or time periods merit testing. They do **not** show actual purchase decisions at randomized prices, so they cannot establish causal price effects or identify revealed-demand elasticity. Cross-tabs and rank correlations are descriptive; small-sample tests are exploratory, not proof of relationships or causes.
 
-The base-price ranges use their midpoint; the self-made response is excluded from paid-price calculations. “Any amount” is treated as right-censored. All outputs omit personal identifiers. The survey is self-selected and has only {len(frame)} responses.
+The retention curve is fitted with a two-part survival model: a point mass for respondents unwilling to pay any premium, followed by a Weibull survival distribution for positive premium thresholds. “Any amount” answers are right-censored at the largest finite observed threshold. Range answers use midpoints, so this is not a full interval-censored likelihood. The separate power-law proxy for the discount side is retained for simulation compatibility; the survey does not identify additional purchase quantities when prices fall. All outputs omit personal identifiers. The survey is self-selected and has only {len(frame)} responses.
 """
     (output_dir / "survey_analysis.md").write_text(report, encoding="utf-8")
     (output_dir / "survey_elasticity.md").write_text(
-        f"""# Survey-implied price elasticity
+        f"""# Survey retention fit and discount-response proxy
 
-The current survey refresh gives **epsilon = {elasticity.elasticity:.4f}** and simulation **beta = {elasticity.beta:.4f}**.
+The current survey refresh gives a **{elasticity.zero_premium_share:.1%} zero-premium hurdle**, followed by a Weibull survival tail (shape {elasticity.weibull_shape:.4f}, scale {elasticity.weibull_scale:.5f}). The simulation uses this fitted curve for price increases. Its separate discount-side power-law proxy is **{elasticity.discount_elasticity_proxy:.4f}**, with **beta = {elasticity.beta:.4f}**.
 
 - Eligible paid-price responses: {elasticity.eligible_responses}/{elasticity.total_responses}; self-made responses excluded: {elasticity.self_made_excluded}.
 - Mean paid base price: Rs {elasticity.mean_base_price:.2f} (respondent-bootstrap 95% CI for mean: Rs {base_price_ci[0]:.2f}–{base_price_ci[1]:.2f}).
-- Respondent-bootstrap 95% interval for elasticity: {elasticity_ci[0]:.4f}–{elasticity_ci[1]:.4f}.
-- “Any amount” premium answers are right-censored; numeric price and premium ranges use their midpoint.
+- Respondent-bootstrap 95% interval for the discount-side proxy: {elasticity_ci[0]:.4f}–{elasticity_ci[1]:.4f}.
+- At a 3% increase, observed retention is {elasticity.retention_curve.iloc[0]['retention_share']:.1%}; fitted retention is {elasticity.retention_curve.iloc[0]['fitted_retention_share']:.1%} (respondent-bootstrap 95% interval {retention_3pct_ci[0]:.1%}–{retention_3pct_ci[1]:.1%}).
+- “Any amount” premium answers are right-censored at the maximum finite observed threshold; numeric price and premium ranges use their midpoint.
 
-Each respondent's premium midpoint is divided by their base price. The survival share at each distinct positive observed proportional premium is fit through the origin:
+Each respondent's premium midpoint is divided by their base price. The observed retention curve is fit with a two-part survival model: the observed zero-premium share is a hurdle at any positive increase, and positive premium thresholds follow a Weibull distribution. The simulation applies this fitted curve to surcharges. It retains a separate power-law response for discounts, using the old through-origin curve slope as a scenario proxy; the WTP answers do not identify that discount response or actual purchase quantities.
 
-`ln(retention share) = -epsilon * ln(1 + proportional price increase)`
-
-This is a stated-willingness-to-pay retention proxy, not an elasticity estimated from actual quantities or randomized prices. The sample is self-selected and small. Survey prices are in rupees while the Maven sales data is from a fictional NYC chain, so the transfer is an unvalidated scenario assumption.
+This is stated willingness-to-pay, not an elasticity estimated from actual quantities or randomized prices. The sample is self-selected and small. Survey prices are in rupees while the Maven sales data is from a fictional NYC chain, so the transfer is an unvalidated scenario assumption.
 
 See [survey_analysis.md](survey_analysis.md), [survey_retention_curve.csv](survey_retention_curve.csv), and [survey_bootstrap_estimates.csv](survey_bootstrap_estimates.csv) for supporting statistics.
 """,
@@ -377,6 +409,8 @@ See [survey_analysis.md](survey_analysis.md), [survey_retention_curve.csv](surve
         "base_price_ci": (float(base_price_ci[0]), float(base_price_ci[1])),
         "mean_discount": float(mean_discount),
         "elasticity_ci": (float(elasticity_ci[0]), float(elasticity_ci[1])),
+        "retention_3pct_ci": (float(retention_3pct_ci[0]), float(retention_3pct_ci[1])),
+        "zero_premium_share_ci": (float(zero_premium_ci[0]), float(zero_premium_ci[1])),
         "associations": association_rows,
         "frame": frame,
     }

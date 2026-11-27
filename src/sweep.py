@@ -7,6 +7,7 @@ import pandas as pd
 
 from src.config import Config
 from src.simulate import LatentDraws, make_prices, simulate_pair, summarize_pair
+from src.survey import RetentionModel
 
 
 def run_sweep(
@@ -17,6 +18,7 @@ def run_sweep(
     distribution: str,
     alpha_disp: float,
     price_matched_flat_price: float | None = None,
+    retention_model: RetentionModel | None = None,
 ) -> pd.DataFrame:
     """Run all beta scenarios and compare daily contribution profit."""
     rng = np.random.default_rng(config.seed)
@@ -26,7 +28,9 @@ def run_sweep(
         result, latent = simulate_pair(
             lambda0, flat_prices, dynamic_prices, config.p0, config.cost_per_serving,
             beta, config.n_runs, rng, distribution, alpha_disp,
-            latent=latent, price_matched_flat_price=price_matched_flat_price,
+            latent=latent,
+            price_matched_flat_price=price_matched_flat_price,
+            retention_model=retention_model,
         )
         row = {"beta": beta, **summarize_pair(result)}
         if "price_matched_flat_profit" in result:
@@ -43,6 +47,7 @@ def run_delta_sweep(
     config: Config,
     distribution: str,
     alpha_disp: float,
+    retention_model: RetentionModel | None = None,
 ) -> pd.DataFrame:
     """Evaluate equal peak/off-peak delta adjustments across beta and delta."""
     deltas = config.delta_values or []
@@ -54,7 +59,7 @@ def run_delta_sweep(
             _, dynamic = make_prices(lambda0, hours, config, delta_peak=delta, delta_off=delta)
             result, latent = simulate_pair(
                 lambda0, flat_prices, dynamic, config.p0, config.cost_per_serving, beta, config.n_runs, latent_rng,
-                distribution, alpha_disp, latent=latent,
+                distribution, alpha_disp, latent=latent, retention_model=retention_model,
             )
             rows.append({"beta": beta, "delta": delta, **summarize_pair(result)})
     return pd.DataFrame(rows)
