@@ -1,0 +1,4 @@
+time_period,respondents,mean_usual_hour,mean_base_price_including_self_made,median_base_price_including_self_made,mean_stated_extra,mean_off_hour_discount
+Afternoon (noon–5pm),9,14.38888888888889,123.33333333333333,90.0,3.0555555555555554,5.277777777777778
+Evening (5pm onward),11,18.181818181818183,85.18181818181819,70.0,5.277777777777778,5.2272727272727275
+Morning (before noon),17,9.970588235294118,74.0,80.0,6.071428571428571,6.029411764705882

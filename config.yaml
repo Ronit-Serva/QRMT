@@ -1,0 +1,56 @@
+data_path: data/coffee_hourly_counts.csv
+data_format: aggregated
+survey_path: data/Coffee Price Analysis (Responses) - Form Responses 1.csv
+use_survey_elasticity: true
+use_survey_base_price: true
+survey_bootstrap_samples: 1000
+timestamp_column: timestamp
+date_column: date
+hour_column: hour
+count_column: count
+opening_hours: [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+p0: 91.80555555555556
+currency: INR
+cost_per_serving: 50.0
+# Source coffee servings cover three locations; use the average single-location volume.
+demand_scale: 0.3333333333333333
+delta_peak: 0.15
+delta_off: 0.15
+peak_hours: [8, 9, 12, 13]
+off_peak_hours: [15, 16, 17, 18]
+derive_hours: true
+peak_quantile: 0.75
+off_peak_quantile: 0.25
+use_weekday: true
+dispersion_mode: auto
+dispersion_threshold: 1.5
+n_runs: 1000
+seed: 42
+# Survey-implied stated-WTP retention elasticity; refreshed from the form on each run.
+base_beta: -7.275772456451841
+beta_values: null
+beta_min: -3.0
+beta_max: -0.25
+beta_step: 0.25
+price_matched_flat_baseline: false
+output_dir: outputs
+plot: true
+run_delta_sweep: true
+delta_values: [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]
+synthetic_profile:
+  6: 2
+  7: 5
+  8: 12
+  9: 16
+  10: 11
+  11: 10
+  12: 15
+  13: 14
+  14: 9
+  15: 7
+  16: 6
+  17: 7
+  18: 9
+  19: 8
+  20: 5
+synthetic_days: 28
