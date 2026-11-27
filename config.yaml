@@ -26,7 +26,7 @@ dispersion_mode: auto
 dispersion_threshold: 1.5
 n_runs: 1000
 seed: 42
-# Survey-implied stated-WTP retention elasticity; refreshed from the form on each run.
+# Discount-response power-law proxy; refreshed from survey responses on each run.
 base_beta: -7.275772456451841
 beta_values: null
 beta_min: -3.0

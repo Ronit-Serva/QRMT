@@ -34,17 +34,18 @@ def test_analytic_profit_and_beta_zero():
     assert abs(estimate - expected_profit(lam, prices, 100.0, 0, cost)) <= 4 * standard_error
 
 
-def test_hurdle_weibull_retention_models_surcharge_and_discount_separately():
+def test_hurdle_kaplan_meier_retention_models_surcharge_and_discount_separately():
     model = RetentionModel(
         zero_premium_share=0.4,
-        weibull_shape=1.2,
-        weibull_scale=0.25,
+        thresholds=np.array([0.03, 0.1]),
+        retention_after_threshold=np.array([0.5, 0.2]),
         censor_limit=0.5,
     )
     prices = np.array([100.0, 103.0, 85.0])
     means = demand_means(np.ones(3), prices, 100.0, -2.0, model)
     assert means[0] == 1.0
-    assert np.isclose(means[1], model.retention_probability(0.03))
+    assert np.isclose(means[1], 0.6)
+    assert np.isclose(model.retention_probability(0.031), 0.5)
     assert np.isclose(means[2], 0.85 ** -2.0)
 
 
@@ -214,15 +215,9 @@ def test_survey_elasticity_excludes_self_made_and_uses_all_thresholds():
     assert np.isclose(first_curve_row["retention_share"], 2 / 3)
     assert np.isclose(
         first_curve_row["fitted_retention_share"],
-        estimate.zero_premium_share
-        + (1 - estimate.zero_premium_share)
-        * np.exp(
-            -np.power(
-                first_curve_row["price_increase_share"] / estimate.weibull_scale,
-                estimate.weibull_shape,
-            )
-        )
-        - estimate.zero_premium_share,
+        estimate.retention_model.retention_probability(
+            first_curve_row["price_increase_share"]
+        ),
     )
 
 

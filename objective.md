@@ -7,24 +7,30 @@ contribution profit than a single flat price?" Build a clean, configurable Pytho
 that answers it. Prioritise correctness, readability and reproducibility over
 cleverness. Python 3.10+, numpy, pandas, statsmodels, matplotlib, pyyaml, pytest.
 
-## Demand model (implement exactly this)
+## Demand model (current implementation)
 For each hour h of each simulated day d:
 
     N(h, d) ~ Poisson(lambda)            [or Negative Binomial, see below]
-    log(lambda) = alpha_h + beta * log(P_h / P0)
-    =>  lambda = lambda0_h * (P_h / P0) ** beta,   where lambda0_h = exp(alpha_h)
+    if P_h > P0: lambda = lambda0_h * S((P_h / P0) - 1)
+    if P_h = P0: lambda = lambda0_h
+    if P_h < P0: lambda = lambda0_h * (P_h / P0) ** beta
 
 - alpha_h: hour-specific baseline (log scale), estimated from data. lambda0_h is
   the expected customers in hour h at the reference price P0.
-- beta: price elasticity of demand (negative). Not estimable from the data
-  (prices are fixed in typical coffee datasets), so it is a SCENARIO parameter,
-  swept across a range (see below). One beta shared across all hours.
+- S: two-part hurdle Kaplan-Meier survival fit to stated willingness-to-pay
+  premium thresholds. The zero-premium share is a mass at zero; positive
+  thresholds form a nonparametric step curve with “any amount” answers
+  right-censored at the largest finite threshold. Ranges use midpoints.
+- beta: negative power-law parameter used only for the response to price
+  discounts. It is a scenario proxy, not revealed-demand elasticity; survey
+  premium answers do not identify how much additional quantity markdowns sell.
+  One beta is shared across discounted hours in a scenario.
 - P_h: the price charged in hour h under the pricing scheme being simulated.
 - Contribution profit for the day = sum over hours of N(h, d) * (P_h - cost_per_serving).
   The assumed variable coffee cost is ₹50 per serving by default. This is not
   full net profit: fixed costs, labor, rent, tax, waste, and other costs are omitted.
-- Price and hour effects multiply on the demand scale (additive on the log
-  scale). Do not use an additive-on-raw-scale demand model.
+- Price and hour effects multiply on the demand scale. Surcharges use the
+  stated-WTP survival fit instead of the power law.
 
 ## Step 1: Estimating alpha_h and dispersion from data
 Input: a CSV path from config. Support two formats, auto-detected or set in
@@ -78,25 +84,26 @@ config: (a) raw transactions with a timestamp column, (b) pre-aggregated rows of
   the difference: mean, std error, 95% CI, and the fraction of days where
   dynamic beats flat.
 
-## Step 4: Elasticity sweep (core of the result, must not be omitted)
-- beta_values is a config list/range. Default: from -0.25 to -3.0 in steps of
-  0.25. Also include a "base case" beta (default -1.1) used for the
-  single-scenario plots.
+## Step 4: Discount-response sensitivity sweep (core of the result)
+- beta_values is a config list/range for the discount-side power-law parameter.
+  Default: from -0.25 to -3.0 in steps of 0.25. Also include the survey-based
+  discount-response proxy and its bootstrap endpoints. The fitted surcharge
+  retention curve is held fixed across this sweep.
 - For every beta, run the full Monte Carlo (same seed, same n_runs) and record
   mean contribution profit for both schemes, mean paired difference, 95% CI, and win rate.
-- Find the BREAK-EVEN beta where the mean difference crosses zero (linear
+- Find the BREAK-EVEN discount-response beta where the mean difference crosses zero (linear
   interpolation between sweep points; report "no crossing in range" if none).
-  This is the headline result: "dynamic pricing wins as long as demand is less
-  elastic than X".
+  Do not describe this as an elasticity cutoff or a causal finding.
 - Optional (config flag, default off): 2D sweep over beta x delta producing a
   heatmap of mean contribution-profit difference.
 
 ## Step 5: Validation (implement as pytest tests and also print in the run log)
-- Analytic check: expected daily contribution profit under a scheme is
-  sum_h lambda0_h * (P_h/P0)^beta * (P_h - cost_per_serving). Simulated mean must match this within
+- Analytic check: expected daily contribution profit uses the modeled demand
+  mean for each price (hurdle Kaplan-Meier for surcharges, power law for discounts)
+  multiplied by (P_h - cost_per_serving). Simulated mean must match this within
   Monte Carlo error (use a tolerance based on the standard error).
-- beta = 0 check: demand is unaffected by price, so dynamic contribution profit
-  must equal the sum of lambda0_h * (P_h - cost_per_serving).
+- beta = 0 check: discount-side demand is unaffected by markdowns, while
+  surcharge demand still follows the fitted WTP retention curve.
 - Reproducibility: same seed gives identical output.
 - Poisson vs NB: simulated mean unchanged, variance larger under NB.
 - Zero-sales hours are included in the aggregation step.
@@ -143,7 +150,9 @@ simulate.py can be tested without data files.
 ## Limitations to state in README and summary.md (do not silently ignore)
 - beta cannot be identified from the dataset, so it is swept, not estimated.
 - Observed sales understate true peak demand if the cafe was capacity-limited.
-- One shared beta for all hours (peak customers may be less price-sensitive).
+- One shared discount-response beta for markdown hours; the WTP retention fit
+  for surcharges may not reflect real price response. Peak customers may also
+  be less price-sensitive.
 - Contribution profit only, assuming ₹50 per serving; no fixed costs, labor,
   rent, tax, waste, or other costs are modeled.
 

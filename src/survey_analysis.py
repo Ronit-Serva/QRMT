@@ -130,11 +130,8 @@ def _bootstrap(
                 "mean_base_price": estimate.mean_base_price,
                 "mean_finite_premium": estimate.mean_finite_premium,
                 "zero_premium_share": estimate.zero_premium_share,
-                "weibull_shape": estimate.weibull_shape,
-                "weibull_scale": estimate.weibull_scale,
                 "retention_at_3_percent": float(
-                    (1 - estimate.zero_premium_share)
-                    * np.exp(-np.power(0.03 / estimate.weibull_scale, estimate.weibull_shape))
+                    estimate.retention_model.retention_probability(0.03).item()
                 ),
             }
         )
@@ -239,14 +236,22 @@ def _make_plots(
         curve["retention_share"] * 100,
         label="Observed stated-retention curve",
     )
-    fitted_x = np.concatenate(
-        ([0.0], np.geomspace(1e-5, max(elasticity.censor_limit, 1e-5), 200))
+    fitted_x = [0.0]
+    fitted_y = [1.0]
+    current_share = 1 - elasticity.zero_premium_share
+    for threshold, after_threshold in zip(
+        elasticity.retention_model.thresholds,
+        elasticity.retention_model.retention_after_threshold,
+    ):
+        fitted_x.extend([float(threshold), float(np.nextafter(threshold, np.inf))])
+        fitted_y.extend([current_share, float(after_threshold)])
+        current_share = float(after_threshold)
+    ax.plot(
+        np.asarray(fitted_x) * 100,
+        np.asarray(fitted_y) * 100,
+        color="tab:red",
+        label="Hurdle Kaplan-Meier survival fit",
     )
-    fitted_y = (1 - elasticity.zero_premium_share) * np.exp(
-        -np.power(fitted_x / elasticity.weibull_scale, elasticity.weibull_shape)
-    )
-    fitted_y[0] = 1.0
-    ax.plot(fitted_x * 100, fitted_y * 100, color="tab:red", label="Hurdle-Weibull survival fit")
     ax.set(xlabel="Price increase threshold (% of usual price)", ylabel="Retained respondents (%)", title="Survey-implied retention curve")
     ax.legend()
     fig.tight_layout()
@@ -372,7 +377,7 @@ def analyze_survey(
 - Zero-premium hurdle: **{elasticity.zero_premium_share:.1%}** (respondent-bootstrap 95% interval {zero_premium_ci[0]:.1%}–{zero_premium_ci[1]:.1%}).
 - At the first observed 3% threshold, retention is **{elasticity.retention_curve.iloc[0]['retention_share']:.1%} observed** and **{elasticity.retention_curve.iloc[0]['fitted_retention_share']:.1%} fitted**; bootstrap 95% interval for fitted retention at 3% is {retention_3pct_ci[0]:.1%}–{retention_3pct_ci[1]:.1%}.
 - Discount-side power-law proxy: **{elasticity.discount_elasticity_proxy:.3f}** (respondent-bootstrap 95% interval {elasticity_ci[0]:.3f}–{elasticity_ci[1]:.3f}); this proxy is used only for modeled demand response to price discounts, not for the fitted surcharge-retention curve.
-- Right-censored “any amount” answers: **{elasticity.censored_any_amount}**; they are censored at the maximum finite observed threshold in the Weibull fit.
+- Right-censored “any amount” answers: **{elasticity.censored_any_amount}**; they are censored at the maximum finite observed threshold.
 
 ## Tables and charts
 
@@ -382,13 +387,13 @@ Numeric summaries, categorical distributions, time-period/hour summaries, time-p
 
 The responses describe stated prices, usual coffee times, price premiums respondents say they would tolerate, and discounts they report needing at unusual times. They can suggest which customer segments or time periods merit testing. They do **not** show actual purchase decisions at randomized prices, so they cannot establish causal price effects or identify revealed-demand elasticity. Cross-tabs and rank correlations are descriptive; small-sample tests are exploratory, not proof of relationships or causes.
 
-The retention curve is fitted with a two-part survival model: a point mass for respondents unwilling to pay any premium, followed by a Weibull survival distribution for positive premium thresholds. “Any amount” answers are right-censored at the largest finite observed threshold. Range answers use midpoints, so this is not a full interval-censored likelihood. The separate power-law proxy for the discount side is retained for simulation compatibility; the survey does not identify additional purchase quantities when prices fall. All outputs omit personal identifiers. The survey is self-selected and has only {len(frame)} responses.
+The retention curve uses a two-part Kaplan-Meier survival estimate: a point mass for respondents unwilling to pay any premium, followed by a nonparametric step curve for positive premium thresholds. “Any amount” answers are right-censored at the largest finite observed threshold. Range answers use midpoints, so this is not a full interval-censored likelihood. The separate power-law proxy for the discount side is retained for simulation compatibility; the survey does not identify additional purchase quantities when prices fall. All outputs omit personal identifiers. The survey is self-selected and has only {len(frame)} responses.
 """
     (output_dir / "survey_analysis.md").write_text(report, encoding="utf-8")
     (output_dir / "survey_elasticity.md").write_text(
         f"""# Survey retention fit and discount-response proxy
 
-The current survey refresh gives a **{elasticity.zero_premium_share:.1%} zero-premium hurdle**, followed by a Weibull survival tail (shape {elasticity.weibull_shape:.4f}, scale {elasticity.weibull_scale:.5f}). The simulation uses this fitted curve for price increases. Its separate discount-side power-law proxy is **{elasticity.discount_elasticity_proxy:.4f}**, with **beta = {elasticity.beta:.4f}**.
+The current survey refresh gives a **{elasticity.zero_premium_share:.1%} zero-premium hurdle**, followed by a nonparametric Kaplan-Meier survival step curve. The simulation uses this fitted curve for price increases. Its separate discount-side power-law proxy is **{elasticity.discount_elasticity_proxy:.4f}**, with **beta = {elasticity.beta:.4f}**.
 
 - Eligible paid-price responses: {elasticity.eligible_responses}/{elasticity.total_responses}; self-made responses excluded: {elasticity.self_made_excluded}.
 - Mean paid base price: Rs {elasticity.mean_base_price:.2f} (respondent-bootstrap 95% CI for mean: Rs {base_price_ci[0]:.2f}–{base_price_ci[1]:.2f}).
@@ -396,7 +401,7 @@ The current survey refresh gives a **{elasticity.zero_premium_share:.1%} zero-pr
 - At a 3% increase, observed retention is {elasticity.retention_curve.iloc[0]['retention_share']:.1%}; fitted retention is {elasticity.retention_curve.iloc[0]['fitted_retention_share']:.1%} (respondent-bootstrap 95% interval {retention_3pct_ci[0]:.1%}–{retention_3pct_ci[1]:.1%}).
 - “Any amount” premium answers are right-censored at the maximum finite observed threshold; numeric price and premium ranges use their midpoint.
 
-Each respondent's premium midpoint is divided by their base price. The observed retention curve is fit with a two-part survival model: the observed zero-premium share is a hurdle at any positive increase, and positive premium thresholds follow a Weibull distribution. The simulation applies this fitted curve to surcharges. It retains a separate power-law response for discounts, using the old through-origin curve slope as a scenario proxy; the WTP answers do not identify that discount response or actual purchase quantities.
+Each respondent's premium midpoint is divided by their base price. The observed retention curve uses the Kaplan-Meier product-limit estimator, with the observed zero-premium share as an immediate hurdle at any positive increase. “Any amount” answers are right-censored at the largest finite threshold. The simulation applies this nonparametric step curve to surcharges. It retains a separate power-law response for discounts, using the old through-origin curve slope as a scenario proxy; the WTP answers do not identify that discount response or actual purchase quantities.
 
 This is stated willingness-to-pay, not an elasticity estimated from actual quantities or randomized prices. The sample is self-selected and small. Survey prices are in rupees while the Maven sales data is from a fictional NYC chain, so the transfer is an unvalidated scenario assumption.
 

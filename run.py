@@ -85,7 +85,7 @@ def _write_summary(
         survey_note = (
             f"The discount-side power-law beta proxy is {abs(base_beta):.3f} "
             f"(respondent-bootstrap 95% interval {survey_elasticity_ci[0]:.3f}–{survey_elasticity_ci[1]:.3f}); "
-            "it is not a revealed-demand elasticity. Surcharge response uses the fitted hurdle-Weibull "
+            "it is not a revealed-demand elasticity. Surcharge response uses the fitted hurdle Kaplan-Meier "
             "stated-WTP curve; its respondent-bootstrap parameter uncertainty is reported in the survey analysis "
             f"but not propagated through the simulation.{uncertainty_note}"
         )
@@ -107,7 +107,7 @@ Data source: **{provenance}**.
 
 {dataset_note}
 
-The simulation uses INR throughout, with a reference coffee price P0 of ₹{reference_price:.2f}. Surcharge response uses the fitted hurdle-Weibull stated-WTP curve; discount response uses a power law with beta = {base_beta:g}. The model subtracts a variable cost of **₹{cost_per_serving:.2f} per serving** from each sale. Flat pricing sold an average of {summary['flat_servings_mean']:.1f} servings/day and produced mean daily contribution profit of ₹{summary['flat_profit_mean']:.2f}; dynamic pricing sold {summary['dynamic_servings_mean']:.1f} servings/day and produced ₹{summary['dynamic_profit_mean']:.2f}. The paired mean profit difference (dynamic minus flat) was ₹{summary['mean_difference']:.2f} (95% CI ₹{summary['ci_lower']:.2f} to ₹{summary['ci_upper']:.2f}); dynamic pricing won on {summary['dynamic_profit_win_rate']:.1%} of simulated days. Per-run simulated totals are in `daily_profits.csv` under `flat_servings` and `dynamic_servings`.
+The simulation uses INR throughout, with a reference coffee price P0 of ₹{reference_price:.2f}. Surcharge response uses the fitted hurdle Kaplan-Meier stated-WTP curve; discount response uses a power law with beta = {base_beta:g}. The model subtracts a variable cost of **₹{cost_per_serving:.2f} per serving** from each sale. Flat pricing sold an average of {summary['flat_servings_mean']:.1f} servings/day and produced mean daily contribution profit of ₹{summary['flat_profit_mean']:.2f}; dynamic pricing sold {summary['dynamic_servings_mean']:.1f} servings/day and produced ₹{summary['dynamic_profit_mean']:.2f}. The paired mean profit difference (dynamic minus flat) was ₹{summary['mean_difference']:.2f} (95% CI ₹{summary['ci_lower']:.2f} to ₹{summary['ci_upper']:.2f}); dynamic pricing won on {summary['dynamic_profit_win_rate']:.1%} of simulated days. Per-run simulated totals are in `daily_profits.csv` under `flat_servings` and `dynamic_servings`.
 
 ## Servings comparison at the base discount-response beta
 
@@ -160,12 +160,7 @@ def run(config_path: str = "config.yaml", cli_args: list[str] | None = None) -> 
             raise FileNotFoundError(f"Configured survey_path does not exist: {survey_path}")
         survey_responses = pd.read_csv(survey_path, usecols=SURVEY_COLUMNS)
         survey_estimate = estimate_survey_elasticity(survey_responses)
-        retention_model = RetentionModel(
-            survey_estimate.zero_premium_share,
-            survey_estimate.weibull_shape,
-            survey_estimate.weibull_scale,
-            survey_estimate.censor_limit,
-        )
+        retention_model = survey_estimate.retention_model
         survey_stats = analyze_survey(
             survey_responses,
             survey_estimate,
@@ -187,8 +182,8 @@ def run(config_path: str = "config.yaml", cli_args: list[str] | None = None) -> 
             print(
                 f"Refreshed discount-response beta proxy from {survey_path}: {config.base_beta:.4f} "
                 f"(bootstrap interval {survey_ci[0]:.4f}–{survey_ci[1]:.4f}); "
-                f"surcharge retention fit: zero-premium hurdle={retention_model.zero_premium_share:.1%}, "
-                f"Weibull shape={retention_model.weibull_shape:.3f}, scale={retention_model.weibull_scale:.4f}."
+                f"surcharge retention fit: Kaplan-Meier step curve with "
+                f"{retention_model.zero_premium_share:.1%} zero-premium hurdle."
             )
         else:
             print(f"Survey analysis refreshed; simulation beta remains configured at {config.base_beta:.4f}.")
@@ -238,9 +233,9 @@ def run(config_path: str = "config.yaml", cli_args: list[str] | None = None) -> 
     else:
         ordered_sweep = sweep.sort_values("beta")
         if ordered_sweep.iloc[-1]["mean_difference"] > 0:
-            break_even_statement = f"Within the sweep range, dynamic pricing wins for discount-response beta values greater than {break_even:.3f} (less responsive discount-side demand)."
+            break_even_statement = f"Within the sweep range, dynamic pricing wins for discount-response beta values greater than {break_evens[0]:.3f} (less responsive discount-side demand)."
         elif ordered_sweep.iloc[0]["mean_difference"] > 0:
-            break_even_statement = f"Within the sweep range, dynamic pricing wins for discount-response beta values less than {break_even:.3f} (more responsive discount-side demand)."
+            break_even_statement = f"Within the sweep range, dynamic pricing wins for discount-response beta values less than {break_evens[0]:.3f} (more responsive discount-side demand)."
         else:
             break_even_statement = "The sweep crosses break-even, but dynamic pricing does not win consistently on either side."
     sweep["currency"] = config.currency

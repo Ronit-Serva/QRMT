@@ -9,7 +9,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
 
 PRICE_COLUMN = "How much do you usually pay for your coffee? (In Rs)"
 PREMIUM_COLUMN = "At this time of the day, how much more would you be willing to pay for your coffee?"
@@ -30,68 +29,47 @@ class SurveyElasticity:
     discount_elasticity_proxy: float
     beta: float
     zero_premium_share: float
-    weibull_shape: float
-    weibull_scale: float
     censor_limit: float
+    retention_model: RetentionModel
     retention_curve: pd.DataFrame
 
 
 @dataclass(frozen=True)
 class RetentionModel:
-    """Hurdle-Weibull survival model for stated willingness-to-pay thresholds."""
+    """Nonparametric Kaplan-Meier retention curve with a zero-premium hurdle."""
 
     zero_premium_share: float
-    weibull_shape: float
-    weibull_scale: float
+    thresholds: np.ndarray
+    retention_after_threshold: np.ndarray
     censor_limit: float
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.zero_premium_share < 1:
+            raise ValueError("zero_premium_share must be in [0, 1).")
+        if self.censor_limit <= 0:
+            raise ValueError("censor_limit must be greater than zero.")
+        if self.thresholds.ndim != 1 or self.retention_after_threshold.ndim != 1:
+            raise ValueError("Retention curve thresholds and values must be one-dimensional.")
+        if len(self.thresholds) != len(self.retention_after_threshold) or not len(self.thresholds):
+            raise ValueError("Retention curve thresholds and values must have the same non-zero length.")
+        if np.any(np.diff(self.thresholds) <= 0):
+            raise ValueError("Retention curve thresholds must be strictly increasing.")
+        if np.any(np.diff(self.retention_after_threshold) > 1e-12):
+            raise ValueError("Retention curve values must be non-increasing.")
 
     def retention_probability(self, price_increase_share: np.ndarray | float) -> np.ndarray:
         """Return stated retention at a proportional price increase."""
         increase = np.asarray(price_increase_share, dtype=float)
         if np.any(increase < 0):
             raise ValueError("price_increase_share must be non-negative.")
-        positive_survival = np.exp(-np.power(increase / self.weibull_scale, self.weibull_shape))
-        retained = (1 - self.zero_premium_share) * positive_survival
-        return np.where(increase == 0, 1.0, retained)
-
-
-def _fit_hurdle_weibull(premium_shares: np.ndarray) -> tuple[float, float, float, float]:
-    """Fit a zero-premium hurdle and Weibull tail with right-censored answers."""
-    censored = np.isinf(premium_shares)
-    finite = premium_shares[~censored]
-    zero_premium_share = float(np.count_nonzero(finite == 0) / len(premium_shares))
-    positive_finite = finite[finite > 0]
-    if not len(positive_finite):
-        raise ValueError("A Weibull retention tail requires at least one positive finite premium threshold.")
-    censor_limit = float(np.max(positive_finite))
-    observed_times = np.concatenate((positive_finite, np.full(int(censored.sum()), censor_limit)))
-    events = np.concatenate(
-        (np.ones(len(positive_finite), dtype=bool), np.zeros(int(censored.sum()), dtype=bool))
-    )
-
-    def negative_log_likelihood(log_parameters: np.ndarray) -> float:
-        shape, scale = np.exp(log_parameters)
-        scaled = observed_times / scale
-        log_density = (
-            np.log(shape)
-            - np.log(scale)
-            + (shape - 1) * (np.log(observed_times) - np.log(scale))
-            - np.power(scaled, shape)
-        )
-        log_survival = -np.power(scaled, shape)
-        return float(-np.sum(np.where(events, log_density, log_survival)))
-
-    initial = np.log([1.0, float(np.median(observed_times))])
-    fit = minimize(
-        negative_log_likelihood,
-        initial,
-        method="L-BFGS-B",
-        bounds=[(np.log(0.1), np.log(10.0)), (np.log(1e-4), np.log(100.0))],
-    )
-    if not fit.success or not np.isfinite(fit.fun):
-        raise RuntimeError(f"Weibull retention fit failed: {fit.message}")
-    shape, scale = np.exp(fit.x)
-    return zero_premium_share, float(shape), float(scale), censor_limit
+        flat = increase.reshape(-1)
+        comparison_values = flat - 1e-12 * np.maximum(1.0, np.abs(flat))
+        indexes = np.searchsorted(self.thresholds, comparison_values, side="left") - 1
+        retained = np.full(len(flat), 1 - self.zero_premium_share, dtype=float)
+        has_event = indexes >= 0
+        retained[has_event] = self.retention_after_threshold[indexes[has_event]]
+        retained[flat == 0] = 1.0
+        return retained.reshape(increase.shape)
 
 
 def _numeric_values(answer: str) -> list[float]:
@@ -123,11 +101,10 @@ def _premium(answer: str) -> float:
 
 
 def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
-    """Fit a hurdle-Weibull retention curve and a power-law discount proxy.
+    """Fit a Kaplan-Meier retention curve and a power-law discount proxy.
 
     Ranged answers use their midpoint. "Any amount" is right-censored and remains
-    in the retention share at all finite observed price increases; for Weibull
-    fitting it is censored at the largest finite observed threshold.
+    in the retention share through the largest finite observed threshold.
     """
     missing = {PRICE_COLUMN, PREMIUM_COLUMN} - set(responses.columns)
     if missing:
@@ -155,16 +132,23 @@ def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
     if not len(positive_thresholds):
         raise ValueError("A retention curve cannot be estimated without positive premium thresholds.")
 
-    zero_premium_share, weibull_shape, weibull_scale, censor_limit = _fit_hurdle_weibull(
-        premium_shares
-    )
-    retention_model = RetentionModel(
-        zero_premium_share, weibull_shape, weibull_scale, censor_limit
-    )
+    censored = np.isinf(premium_shares)
+    zero_premium_share = float(np.count_nonzero(premium_shares == 0) / len(premium_shares))
+    censor_limit = float(np.max(positive_thresholds))
+    unique_thresholds = np.unique(positive_thresholds)
+    positive_finite = premium_shares[np.isfinite(premium_shares) & (premium_shares > 0)]
+    retention = 1 - zero_premium_share
+    thresholds: list[float] = []
+    retention_after: list[float] = []
     curve_rows = []
-    for threshold in positive_thresholds:
+    for threshold in unique_thresholds:
         retained = int(np.count_nonzero(premium_shares >= threshold))
         share = retained / len(premium_shares)
+        at_risk = int(np.count_nonzero(positive_finite >= threshold) + censored.sum())
+        events = int(np.count_nonzero(positive_finite == threshold))
+        retention_after_threshold = retention * (1 - events / at_risk)
+        thresholds.append(float(threshold))
+        retention_after.append(float(retention_after_threshold))
         curve_rows.append(
             {
                 "price_increase_share": float(threshold),
@@ -173,11 +157,16 @@ def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
                 "retention_share": share,
                 "log_price_ratio": math.log1p(float(threshold)),
                 "log_retention_share": math.log(share),
-                "fitted_retention_share": float(
-                    retention_model.retention_probability(float(threshold)).item()
-                ),
+                "fitted_retention_share": float(share),
             }
         )
+        retention = retention_after_threshold
+    retention_model = RetentionModel(
+        zero_premium_share,
+        np.asarray(thresholds, dtype=float),
+        np.asarray(retention_after, dtype=float),
+        censor_limit,
+    )
     curve = pd.DataFrame(curve_rows)
     x = curve["log_price_ratio"].to_numpy()
     y = curve["log_retention_share"].to_numpy()
@@ -198,9 +187,8 @@ def estimate_survey_elasticity(responses: pd.DataFrame) -> SurveyElasticity:
         discount_elasticity_proxy=discount_elasticity_proxy,
         beta=-discount_elasticity_proxy,
         zero_premium_share=zero_premium_share,
-        weibull_shape=weibull_shape,
-        weibull_scale=weibull_scale,
         censor_limit=censor_limit,
+        retention_model=retention_model,
         retention_curve=curve,
     )
 

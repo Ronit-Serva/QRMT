@@ -17,17 +17,14 @@ def main() -> None:
     stats = analyze_survey(responses, result, Path("outputs"), bootstrap_samples=1000)
     print(f"Eligible respondents: {result.eligible_responses}/{result.total_responses}")
     print(f"Mean stated base price: Rs {result.mean_base_price:.2f}")
-    print(
-        f"Zero-premium hurdle: {result.zero_premium_share:.1%}; "
-        f"Weibull shape={result.weibull_shape:.4f}, scale={result.weibull_scale:.5f}"
-    )
+    print(f"Zero-premium hurdle: {result.zero_premium_share:.1%}")
     print(
         f"Discount-response power-law proxy: {result.discount_elasticity_proxy:.4f}; "
         f"simulation beta: {result.beta:.4f}"
     )
     print(
         "Fitted retention at 3% increase: "
-        f"{result.retention_curve.iloc[0]['fitted_retention_share']:.1%}"
+        f"{result.retention_model.retention_probability(0.03).item():.1%}"
     )
     print(
         "Bootstrap discount-response proxy 95% interval: "
