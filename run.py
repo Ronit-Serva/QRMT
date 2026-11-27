@@ -78,7 +78,7 @@ def _write_summary(
         beta_interval = (-survey_elasticity_ci[1], -survey_elasticity_ci[0])
         includes_break_even = any(beta_interval[0] <= crossing <= beta_interval[1] for crossing in crossings)
         uncertainty_note = (
-            " This interval spans at least one estimated break-even crossing, so the survey's elasticity uncertainty can change the pricing conclusion."
+            " This interval spans at least one estimated break-even crossing, so uncertainty in the discount-side proxy can change the pricing conclusion."
             if includes_break_even
             else ""
         )
@@ -121,7 +121,7 @@ See `serving_comparison.csv` for statistics across the full beta sweep, `daily_p
 
 Estimated contribution-profit break-even discount-response beta crossing(s): **{break_even_text}**. {break_even_statement} The pooled variance-to-mean ratio was {pooled_ratio:.3f}; simulation used **{distribution}** sampling (NB2 alpha = {alpha_disp:.5g}).
 
-## Contribution-profit drivers at the base elasticity
+## Contribution-profit drivers at the base discount-response beta
 
 The model's expected dynamic-minus-flat contribution-profit change decomposes into **₹{volume_effect:.2f}** from the quantity/serving response (valued at the flat contribution per serving) and **₹{contribution_effect:.2f}** from the unit-contribution change (valued at dynamic expected quantity). The sum is **₹{volume_effect + contribution_effect:.2f}** per day. {driver_interpretation} This accounting decomposition explains the model result conditional on its demand assumptions; it is not causal evidence from an experiment.
 
@@ -131,7 +131,7 @@ The model's expected dynamic-minus-flat contribution-profit change decomposes in
 
 ## Limitations
 
-- Beta cannot be identified from the sales dataset; the configured base case uses the stated-WTP survey retention estimate documented in outputs/survey_elasticity.md.
+- Surcharge response uses the fitted stated-WTP survival curve; discount response uses a power-law proxy. Neither is revealed-demand elasticity, and neither is estimated from randomized purchases.
 - Observed sales understate true peak demand if the cafe was capacity-limited.
 - One shared beta is assumed across all hours; peak customers may be less price-sensitive.
 - Profit includes only the assumed per-serving coffee cost; fixed costs, labor, rent, tax, waste, and other variable costs are not modeled.

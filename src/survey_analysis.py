@@ -245,6 +245,7 @@ def _make_plots(
     fitted_y = (1 - elasticity.zero_premium_share) * np.exp(
         -np.power(fitted_x / elasticity.weibull_scale, elasticity.weibull_shape)
     )
+    fitted_y[0] = 1.0
     ax.plot(fitted_x * 100, fitted_y * 100, color="tab:red", label="Hurdle-Weibull survival fit")
     ax.set(xlabel="Price increase threshold (% of usual price)", ylabel="Retained respondents (%)", title="Survey-implied retention curve")
     ax.legend()

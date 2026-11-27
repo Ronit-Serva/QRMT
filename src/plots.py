@@ -65,7 +65,7 @@ def create_plots(
         for index, value in enumerate(crossings):
             ax.axvline(value, color="tab:red", linestyle="--", label=f"Break-even beta={value:.3f}" if index == 0 else None)
             ax.annotate(f"{value:.3f}", (value, 0), xytext=(6, 8 + 12 * index), textcoords="offset points")
-    ax.set(xlabel="Price elasticity (beta)", ylabel="Mean profit difference (INR, ₹/day)", title="Dynamic pricing profit break-even by elasticity")
+    ax.set(xlabel="Discount-response beta", ylabel="Mean profit difference (INR, ₹/day)", title="Profit difference across discount-response scenarios")
     ax.legend()
     fig.tight_layout()
     fig.savefig(output_dir / "profit_difference_by_beta.png", dpi=200)
@@ -74,7 +74,7 @@ def create_plots(
     fig, ax = plt.subplots()
     ax.plot(sweep["beta"], sweep["flat_profit_mean"], marker="o", label="Flat")
     ax.plot(sweep["beta"], sweep["dynamic_profit_mean"], marker="o", label="Dynamic")
-    ax.set(xlabel="Price elasticity (beta)", ylabel="Mean daily contribution profit (INR, ₹/day)", title="Mean daily profit by elasticity")
+    ax.set(xlabel="Discount-response beta", ylabel="Mean daily contribution profit (INR, ₹/day)", title="Mean daily profit by discount response")
     ax.legend()
     fig.tight_layout()
     fig.savefig(output_dir / "mean_profit_by_beta.png", dpi=200)
@@ -93,7 +93,7 @@ def create_plots(
             color=color,
         )
     ax.set(
-        xlabel="Price elasticity (beta)",
+        xlabel="Discount-response beta",
         ylabel="Mean servings sold per day",
         title="Mean daily servings by elasticity (95% Monte Carlo CI)",
     )
@@ -114,7 +114,7 @@ def create_plots(
     )
     ax.axhline(0, color="black", linewidth=1)
     ax.set(
-        xlabel="Price elasticity (beta)",
+        xlabel="Discount-response beta",
         ylabel="Dynamic − flat mean servings per day",
         title="Daily servings difference by elasticity",
     )
@@ -179,7 +179,7 @@ def create_plots(
         image = ax.imshow(pivot, aspect="auto", origin="lower", cmap="coolwarm")
         ax.set_xticks(np.arange(len(pivot.columns)), labels=[f"{value:g}" for value in pivot.columns])
         ax.set_yticks(np.arange(len(pivot.index)), labels=[f"{value:g}" for value in pivot.index])
-        ax.set(xlabel="Price elasticity (beta)", ylabel="Peak/off-peak delta", title="Dynamic minus flat mean contribution profit")
+        ax.set(xlabel="Discount-response beta", ylabel="Peak/off-peak delta", title="Dynamic minus flat mean contribution profit")
         fig.colorbar(image, ax=ax, label="Mean profit difference (INR/day)")
         fig.tight_layout()
         fig.savefig(output_dir / "beta_delta_profit_heatmap.png", dpi=200)
